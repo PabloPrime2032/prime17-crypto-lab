@@ -18,14 +18,17 @@ def configs(p):
     return out
 
 def sleeve(p,w,start,capital,cost,day,band,defense):
-    prices=p.to_numpy(); weights=w.to_numpy()
+    prices=p.to_numpy(); weights=w.fillna(0).to_numpy()
     risk=(p<p.rolling(50).mean()).to_numpy()
     cash=float(capital); units=np.zeros(p.shape[1]); turnover=0.; rows=[]
     for i in range(1,len(p)):
         d=p.index[i]
         if d<pd.Timestamp(start): continue
         price=prices[i]; equity=cash+units@price
-        current=units*price/equity
+        current=np.maximum(units,0)*price/equity
+        # Only correct roundoff within the existing accounting tolerance.
+        if cash< -1e-7 or (units< -1e-9).any(): raise ValueError('No leverage')
+        if current.sum()>1 and cash<0 and cash>=-1e-7: current=current/current.sum()
         scheduled=not rows or d.weekday()==day
         target=weights[i-1].copy() if scheduled else current.copy()
         if defense: target=np.where(risk[i-1],0,target)
@@ -34,10 +37,12 @@ def sleeve(p,w,start,capital,cost,day,band,defense):
         delta=np.where((abs(target-current)>=band)|((target==0)&(current>0)),delta,0)
         sell=np.where(delta<=-1,np.minimum(-delta,units*price),0)
         units-=sell/price; cash+=sell.sum()*(1-cost)
+        units=np.where((units<0)&(units>=-1e-9),0,units)
         buy=np.where(delta>=1,delta,0)
         if buy.sum(): buy*=min(1,max(0,cash)/(buy.sum()*(1+cost)))
         buy=np.where(buy>=1,buy,0)
         units+=buy/price; cash-=buy.sum()*(1+cost)
+        if -1e-7<=cash<0: cash=0.
         turnover+=sell.sum()+buy.sum()
         if cash< -1e-7 or (units< -1e-9).any(): raise ValueError('No leverage')
         rows.append((d,cash+units@price,cash,turnover))
