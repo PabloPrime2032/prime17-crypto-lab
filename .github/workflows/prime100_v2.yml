@@ -1,0 +1,29 @@
+name: PRIME 100 V2 simulation
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'prime100_v2.py'
+      - 'test_prime100_v2.py'
+      - '.github/workflows/prime100_v2.yml'
+  schedule:
+    - cron: '3 8 * * *'
+permissions:
+  contents: read
+jobs:
+  simulation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r requirements.txt
+      - run: python -m unittest test_prime100_v2 -v
+      - run: python prime100_v2.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: prime100-v2-reports
+          path: reports100v2/
+          retention-days: 90
