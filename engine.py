@@ -44,10 +44,10 @@ def run(data, capital=100, fee=.0025, slippage=.001, minimum=1, start=None):
             if k==10:
                 # Fixed reserve DCA, 52 weekly installments, no new capital.
                 desired=units*price
-                if len(rows)%7==0 and spent<capital:
-                    amount=min(capital/52,capital-spent,cash/(1+fee+slippage))
+                if len(rows)%(7*max(1,int(np.ceil(2*minimum*(1+fee+slippage)/(capital/52)))))==0 and spent<capital:
+                    amount=min(capital/52*max(1,int(np.ceil(2*minimum*(1+fee+slippage)/(capital/52)))),capital-spent,cash/(1+fee+slippage))
                     desired=desired+amount/2
-                    spent+=amount
+                    if amount/2>=minimum: spent+=amount
             elif k==3 and rows:
                 desired=units*price
             elif k==12 and rows and len(rows)%30:
