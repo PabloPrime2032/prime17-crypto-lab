@@ -4,6 +4,8 @@ on:
   push:
     paths:
       - '.github/workflows/research.yml'
+      - '**.py'
+      - 'requirements.txt'
   schedule:
     - cron: '23 7 * * *'
 permissions:
