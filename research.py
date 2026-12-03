@@ -6,7 +6,7 @@ from engine import run,metrics
 
 def candles(asset,start,end):
     chunks=[]
-    for a in pd.date_range(start,end,freq='250D',tz='UTC'):
+    for a in pd.date_range(pd.to_datetime(start,utc=True),pd.to_datetime(end,utc=True),freq='250D'):
         b=min(a+pd.Timedelta(days=250),end)
         if b<=a: continue
         q=urllib.parse.urlencode(dict(start=a.isoformat(),end=b.isoformat(),granularity=86400))
