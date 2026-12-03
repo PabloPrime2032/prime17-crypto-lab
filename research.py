@@ -27,7 +27,7 @@ PORTFOLIOS = {
     'PRIME 17': None,
     'Passive buy and hold': ['Patient Investor'],
 }
-def portfolio_results(p,start,capital=1700):
+def portfolio_results(p,start,capital=1700,fee=.0025,slippage=.001):
     from engine import NAMES
     cache={}
     combined={}
@@ -35,13 +35,15 @@ def portfolio_results(p,start,capital=1700):
         members=members or NAMES
         allocation=capital/len(members)
         if allocation not in cache:
-            cache[allocation]=run(p,allocation,start=start)
+            cache[allocation]=run(p,allocation,start=start,fee=fee,slippage=slippage)
         parts=[cache[allocation][m] for m in members]
         combined[name]=sum(parts[1:],parts[0].copy())
+    hybrid=portfolio_results_hybrid(p,start,capital,fee,slippage)
+    combined['PRIME Hybrid']=hybrid
     return combined
 
-def portfolio_metrics(p,start,capital=1700):
-    results=portfolio_results(p,start,capital)
+def portfolio_metrics(p,start,capital=1700,fee=.0025,slippage=.001):
+    results=portfolio_results(p,start,capital,fee,slippage)
     t=metrics(results,capital)
     for i,row in t.iterrows():
         e=results[row.strategy].equity
@@ -49,6 +51,53 @@ def portfolio_metrics(p,start,capital=1700):
         t.loc[i,'drawdown_pct']=round((baseline/baseline.cummax()-1).min()*100,2)
     return t
 
+
+def portfolio_results_hybrid(p,start,capital,fee,slippage):
+    parts=[]
+    for name in ('PRIME 3 Growth','PRIME 5 Elite','PRIME 3 Risk Managed'):
+        members=PORTFOLIOS[name]
+        r=run(p,capital/3/len(members),start=start,fee=fee,slippage=slippage)
+        parts.extend(r[m] for m in members)
+    return sum(parts[1:],parts[0].copy())
+
+def advanced(p,dest):
+    # Annual-spaced windows, fixed retrospective portfolios.
+    rolling=[]
+    for years in (1,3,6):
+        for end in pd.date_range(p.index[0]+pd.DateOffset(years=years)+pd.Timedelta(days=200),p.index[-1],freq='YS'):
+            start=end-pd.DateOffset(years=years)
+            t=portfolio_metrics(p.loc[:end],start)
+            t['start']=start; t['end']=end; t['years']=years
+            rolling.append(t)
+    pd.concat(rolling,ignore_index=True).to_csv(dest/'rolling.csv',index=False)
+    stress=[]
+    for fee,slip in ((.0025,.001),(.005,.002),(.01,.005)):
+        t=portfolio_metrics(p,p.index[-1]-pd.DateOffset(years=6),fee=fee,slippage=slip)
+        t['fee']=fee;t['slippage']=slip;stress.append(t)
+    pd.concat(stress,ignore_index=True).to_csv(dest/'cost_stress.csv',index=False)
+    # Select three individual strategies using prior two years only.
+    # Independent annual sleeves, liquidate at each boundary with costs.
+    from engine import NAMES
+    capital=1700.; rows=[]; curve=[]
+    for start in pd.date_range(p.index[0]+pd.DateOffset(years=2)+pd.Timedelta(days=200),p.index[-1],freq='YS'):
+        end=min(start+pd.DateOffset(years=1)-pd.Timedelta(days=1),p.index[-1])
+        train=metrics(run(p.loc[:start-pd.Timedelta(days=1)],100,start=start-pd.DateOffset(years=2)),100)
+        names=train.dropna(subset=['sharpe']).sort_values(['sharpe','strategy'],ascending=[False,True]).head(3).strategy.tolist()
+        if len(names)!=3: continue
+        r=run(p.loc[:end],capital/3,start=start)
+        combined=sum([r[n] for n in names[1:]],r[names[0]].copy())
+        before=capital
+        capital=float(combined.equity.iloc[-1]-(combined.equity.iloc[-1]-combined.cash.iloc[-1])*.0035)
+        combined.loc[combined.index[-1],'equity']=capital
+        curve.append(combined.equity)
+        rows.append(dict(start=start,end=end,selected='; '.join(names),starting=before,ending=capital,return_pct=(capital/before-1)*100))
+    pd.DataFrame(rows).to_csv(dest/'walk_forward.csv',index=False)
+    if curve:
+        e=pd.concat(curve)
+        e.to_csv(dest/'walk_forward_equity.csv')
+        baseline=pd.concat([pd.Series([1700.]),e.reset_index(drop=True)],ignore_index=True)
+        r=baseline.pct_change().dropna()
+        pd.DataFrame([dict(balance=capital,return_pct=(capital/1700-1)*100,drawdown_pct=(baseline/baseline.cummax()-1).min()*100,sharpe=r.mean()/r.std()*365**.5)]).to_csv(dest/'walk_forward_summary.csv',index=False)
 
 def main():
     end=pd.Timestamp.now(tz='UTC').normalize()
@@ -73,6 +122,7 @@ def main():
     comparison.to_csv(dest/'portfolios.csv',index=False)
     prospective=portfolio_metrics(p,pd.Timestamp('2026-12-04'))
     prospective.to_csv(dest/'portfolio_paper.csv',index=False)
+    advanced(p,dest)
     # Fixed prospective start, replay deterministic daily paper ledger.
     start=pd.Timestamp('2026-12-04')
     live=metrics(run(p,100,start=start),100)
